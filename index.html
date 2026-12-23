@@ -286,8 +286,9 @@
     justify-content: center;
   }
 
-  /* Saat Foto Latar Aktif & Fokus Tengah: Papan kuis diturunkan agar wajah di tengah atas terlihat */
-  body.has-gov-bg.gov-focus-center main.home-centered-layout {
+  /* Saat Foto Latar Aktif & Fokus Tengah: Papan kuis & lobi QR diturunkan agar wajah di tengah atas terlihat */
+  body.has-gov-bg.gov-focus-center main.home-centered-layout,
+  body.has-gov-bg.gov-focus-center main.live-lobby-layout {
     padding-top: var(--home-top-offset);
     justify-content: flex-start;
   }
@@ -388,6 +389,36 @@
     body.has-gov-bg.gov-focus-right .home-footer-bar,
     body.has-gov-bg.gov-focus-left .home-footer-bar {
       justify-content: flex-start;
+    }
+
+    /* Lobi QR Code Mode Rombongan bergeser rapi bersebelahan dengan foto Gubernur */
+    body.has-gov-bg.gov-focus-right main.live-lobby-layout {
+      max-width: min(860px, 64vw);
+      margin-left: 0;
+      margin-right: auto;
+      padding: clamp(16px, 2.8vh, 30px) 18px 18px 28px;
+      justify-content: center;
+    }
+
+    body.has-gov-bg.gov-focus-left main.live-lobby-layout {
+      max-width: min(860px, 64vw);
+      margin-left: auto;
+      margin-right: 0;
+      padding: clamp(16px, 2.8vh, 30px) 28px 18px 18px;
+      justify-content: center;
+    }
+
+    body.has-gov-bg.gov-focus-right main.live-lobby-layout .live-lobby-grid,
+    body.has-gov-bg.gov-focus-left main.live-lobby-layout .live-lobby-grid {
+      grid-template-columns: 295px 1fr;
+      gap: 14px;
+    }
+
+    body.has-gov-bg.gov-focus-right main.live-lobby-layout .live-qr-panel,
+    body.has-gov-bg.gov-focus-left main.live-lobby-layout .live-qr-panel,
+    body.has-gov-bg.gov-focus-right main.live-lobby-layout .live-players-panel,
+    body.has-gov-bg.gov-focus-left main.live-lobby-layout .live-players-panel {
+      padding: 16px 16px;
     }
   }
 
@@ -1548,8 +1579,28 @@
     main.home-centered-layout {
       padding: 14px 24px 12px;
     }
-    body.has-gov-bg.gov-focus-center main.home-centered-layout {
+    body.has-gov-bg.gov-focus-center main.home-centered-layout,
+    body.has-gov-bg.gov-focus-center main.live-lobby-layout {
       padding-top: var(--home-top-offset);
+    }
+    .live-qr-panel, .live-players-panel {
+      padding: 14px 16px;
+    }
+    .qr-frame {
+      padding: 8px;
+      margin: 6px 0;
+    }
+    #liveLobbyQrCanvas {
+      width: 165px !important;
+      height: 165px !important;
+    }
+    .pin-display-box strong.pin-code {
+      font-size: 28px;
+    }
+    .live-players-wall {
+      min-height: 145px;
+      max-height: 240px;
+      margin: 8px 0;
     }
 
     /* Home Screen Compact */
@@ -1791,8 +1842,17 @@
     main.home-centered-layout {
       padding: 10px 16px 8px;
     }
-    body.has-gov-bg.gov-focus-center main.home-centered-layout {
+    body.has-gov-bg.gov-focus-center main.home-centered-layout,
+    body.has-gov-bg.gov-focus-center main.live-lobby-layout {
       padding-top: var(--home-top-offset);
+    }
+    #liveLobbyQrCanvas {
+      width: 132px !important;
+      height: 132px !important;
+    }
+    .live-players-wall {
+      min-height: 105px;
+      max-height: 170px;
     }
     .hero-banner {
       margin-bottom: 5px;
@@ -1939,7 +1999,7 @@
   }
 
   .live-qr-panel {
-    background: var(--surface);
+    background: #ffffff;
     color: var(--text-dark);
     border-radius: var(--border-radius);
     padding: 22px 20px;
@@ -1950,6 +2010,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: space-between;
+    position: relative;
+    z-index: 2;
   }
 
   .qr-frame {
@@ -1962,6 +2024,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    position: relative;
+    z-index: 2;
   }
 
   .pin-display-box {
@@ -2695,8 +2759,6 @@
       </div>
     </div>
   </section>
-</main>
-
 
   <!-- SCREEN 6: LIVE HOST LOBBY (QR CODE & PIN) -->
   <section id="screen-live-host-lobby" class="screen">
@@ -2933,6 +2995,8 @@
       </div>
     </div>
   </section>
+</main>
+
 
 <!-- PRE-QUIZ PLAYER REGISTRATION MODAL -->
 <div class="modal-overlay" id="playerModal">
@@ -4894,14 +4958,11 @@ function switchScreen(screenId) {
 
   const mainEl = document.getElementById('mainContainer');
   if (mainEl) {
-    if (screenId === 'screen-home') {
-      mainEl.classList.add('home-centered-layout');
-    } else {
-      mainEl.classList.remove('home-centered-layout');
-    }
+    mainEl.classList.toggle('home-centered-layout', screenId === 'screen-home');
+    mainEl.classList.toggle('live-lobby-layout', screenId === 'screen-live-host-lobby');
   }
 
-  if (screenId === 'screen-quiz') {
+  if (screenId === 'screen-quiz' || screenId === 'screen-live-host-game' || screenId === 'screen-live-host-podium') {
     document.body.classList.add('in-gameplay');
   } else {
     document.body.classList.remove('in-gameplay');
