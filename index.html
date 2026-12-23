@@ -2841,17 +2841,25 @@
     <!-- Reveal & Mini-Leaderboard Panel -->
     <div class="live-reveal-panel" id="liveHostRevealPanel">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <div>
+        <div style="flex:1; min-width: 240px;">
           <strong style="font-size: 17px; color: #14532d;" id="liveHostRevealTitle">&#x2714; Jawaban Benar Ditampilkan!</strong>
+          <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 2px;" id="liveHostAutoAdvanceSub"></div>
           <div style="font-size: 13.5px; color: var(--text-dark); margin-top: 4px;" id="liveHostFactBox"></div>
         </div>
-        <button type="button" class="btn-next-question" id="btnLiveHostNext" onclick="advanceLiveHostQuestion()">
-          Soal Berikutnya &rarr;
-        </button>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-admin" id="btnLiveHostPauseAuto" style="display:none; margin:0; padding:11px 14px; font-size:13.5px;" onclick="toggleLiveHostAutoPause()">&#x23F8; Jeda</button>
+          <button type="button" class="btn-next-question" id="btnLiveHostNext" onclick="advanceLiveHostQuestion()">
+            <span id="liveHostNextLabel">Soal Berikutnya &rarr;</span>
+            <span class="countdown-badge" id="liveHostNextBadge" style="display:none;">8d</span>
+          </button>
+        </div>
       </div>
       <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid #e2ddd2;">
         <div style="font-size: 11.5px; font-weight: 800; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">&#x1F3C6; 5 Besar Peringkat Sementara:</div>
         <div class="mini-lb-chips" id="liveHostMiniLb"></div>
+      </div>
+      <div class="next-progress-track" id="liveHostNextProgressTrack" style="display:none;">
+        <div class="next-progress-fill" id="liveHostNextProgressFill"></div>
       </div>
     </div>
 
@@ -3061,6 +3069,14 @@
       <option value="15">15 Detik (Cepat)</option>
       <option value="20" selected>20 Detik (Ideal)</option>
       <option value="30">30 Detik (Santai / Pelajar)</option>
+    </select>
+
+    <label style="font-size: 12.5px; font-weight: 700; color: var(--text-dark); display:block; margin-bottom: 4px;">4. Lanjut ke Soal Berikutnya:</label>
+    <select id="liveSetupAutoAdvance" class="admin-select">
+      <option value="5">Otomatis 5 Detik (Cepat &amp; Dinamis)</option>
+      <option value="8" selected>Otomatis 8 Detik (Rekomendasi &mdash; Cukup Baca Fakta)</option>
+      <option value="12">Otomatis 12 Detik (Santai / Penjelasan Pemandu)</option>
+      <option value="0">Manual (Pemandu Tekan Tombol Lanjut)</option>
     </select>
 
     <div style="display:flex; gap:10px; justify-content:center; margin-top: 16px;">
@@ -5276,12 +5292,16 @@ let liveHostState = {
   pin: null,
   category: 'dewasa',
   timePerQuestion: 20,
+  autoAdvanceSec: 8,
   questions: [],
   currentIndex: 0,
   status: 'idle',
   players: {},
   lastArchivedPin: null,
   timerInterval: null,
+  revealInterval: null,
+  revealRemaining: 0,
+  isRevealPaused: false,
   timeLeft: 20,
   playersRef: null,
   answersRef: null
@@ -5314,6 +5334,8 @@ async function createLiveHostRoom() {
   const cat = document.getElementById('liveSetupCategory').value;
   const qCount = parseInt(document.getElementById('liveSetupCount').value, 10) || 10;
   const timePerQ = parseInt(document.getElementById('liveSetupTime').value, 10) || 20;
+  const autoAdvanceVal = parseInt(document.getElementById('liveSetupAutoAdvance').value, 10);
+  const autoAdvanceSec = Number.isNaN(autoAdvanceVal) ? 8 : autoAdvanceVal;
 
   const pool = await getQuestionsByCategory(cat);
   if (!pool || pool.length === 0) {
@@ -5346,12 +5368,16 @@ async function createLiveHostRoom() {
     pin,
     category: cat,
     timePerQuestion: timePerQ,
+    autoAdvanceSec,
     questions: picked,
     currentIndex: 0,
     status: 'lobby',
     players: {},
     lastArchivedPin: null,
     timerInterval: null,
+    revealInterval: null,
+    revealRemaining: 0,
+    isRevealPaused: false,
     timeLeft: timePerQ,
     playersRef: null,
     answersRef: null
@@ -5380,7 +5406,8 @@ async function createLiveHostRoom() {
   document.getElementById('liveJoinUrlText').textContent = baseUrl.replace(/^https?:\/\//, '');
   document.getElementById('liveLobbyPinDisplay').textContent = `${pin.slice(0, 3)} ${pin.slice(3)}`;
   const cfg = CATEGORY_CONFIG[cat];
-  document.getElementById('liveLobbyMeta').textContent = `${cfg.label} • ${picked.length} Soal • ${timePerQ} Detik/Soal`;
+  const autoDesc = autoAdvanceSec > 0 ? `Lanjut Otomatis ${autoAdvanceSec}d` : 'Lanjut Manual';
+  document.getElementById('liveLobbyMeta').textContent = `${cfg.label} • ${picked.length} Soal • ${timePerQ} Detik/Soal • ${autoDesc}`;
 
   drawQrCodeCanvas(document.getElementById('liveLobbyQrCanvas'), joinUrl);
   renderLiveLobbyPlayers({});
@@ -5435,8 +5462,17 @@ function kickLivePlayer(pid) {
   rtdb.ref(`rooms/${liveHostState.pin}/players/${pid}`).remove();
 }
 
+function stopLiveHostRevealCountdown() {
+  if (liveHostState.revealInterval) {
+    clearInterval(liveHostState.revealInterval);
+    liveHostState.revealInterval = null;
+  }
+  liveHostState.isRevealPaused = false;
+}
+
 function detachLiveHostListeners() {
   clearInterval(liveHostState.timerInterval);
+  stopLiveHostRevealCountdown();
   if (liveHostState.playersRef) {
     liveHostState.playersRef.off();
     liveHostState.playersRef = null;
@@ -5468,6 +5504,7 @@ async function startLiveHostGame() {
 
 async function launchLiveHostQuestion(qIdx) {
   clearInterval(liveHostState.timerInterval);
+  stopLiveHostRevealCountdown();
   if (liveHostState.answersRef) {
     liveHostState.answersRef.off();
     liveHostState.answersRef = null;
@@ -5483,6 +5520,7 @@ async function launchLiveHostQuestion(qIdx) {
   document.getElementById('liveHostGamePin').textContent = pin;
   document.getElementById('liveHostGameCat').textContent = cfg.label;
   document.getElementById('liveHostGameProgress').textContent = `${qIdx + 1} / ${liveHostState.questions.length}`;
+  document.getElementById('liveHostAnsweredCount').textContent = `0 / ${Object.keys(liveHostState.players || {}).length}`;
   document.getElementById('liveHostQuestionText').textContent = q.pertanyaan;
   document.getElementById('liveHostRevealPanel').style.display = 'none';
   document.getElementById('btnLiveHostForceReveal').style.display = 'inline-block';
@@ -5518,8 +5556,9 @@ async function launchLiveHostQuestion(qIdx) {
   liveHostState.answersRef = rtdb.ref(`rooms/${pin}/answers/${qIdx}`);
   liveHostState.answersRef.on('value', (snap) => {
     const ansMap = snap.val() || {};
-    const totalPlayers = Object.keys(liveHostState.players || {}).length;
-    const answeredCount = Object.keys(ansMap).length;
+    const activePlayerIds = Object.keys(liveHostState.players || {});
+    const totalPlayers = activePlayerIds.length;
+    const answeredCount = activePlayerIds.filter(pid => ansMap[pid] !== undefined).length;
     document.getElementById('liveHostAnsweredCount').textContent = `${answeredCount} / ${totalPlayers}`;
 
     if (liveHostState.status === 'question' && totalPlayers > 0 && answeredCount >= totalPlayers) {
@@ -5557,10 +5596,94 @@ function updateLiveHostTimerUI() {
   }
 }
 
+function startLiveHostRevealCountdown() {
+  stopLiveHostRevealCountdown();
+  const isLast = liveHostState.currentIndex >= liveHostState.questions.length - 1;
+  const delaySec = liveHostState.autoAdvanceSec;
+  const subEl = document.getElementById('liveHostAutoAdvanceSub');
+  const badgeEl = document.getElementById('liveHostNextBadge');
+  const pauseBtn = document.getElementById('btnLiveHostPauseAuto');
+  const trackEl = document.getElementById('liveHostNextProgressTrack');
+  const fillEl = document.getElementById('liveHostNextProgressFill');
+
+  if (!delaySec || delaySec <= 0) {
+    subEl.textContent = isLast
+      ? 'Tekan tombol di samping untuk menampilkan Podium Juara Akhir.'
+      : 'Tekan tombol di samping untuk lanjut ke soal berikutnya.';
+    badgeEl.style.display = 'none';
+    pauseBtn.style.display = 'none';
+    trackEl.style.display = 'none';
+    return;
+  }
+
+  liveHostState.revealRemaining = delaySec;
+  liveHostState.isRevealPaused = false;
+  badgeEl.style.display = 'inline-block';
+  pauseBtn.style.display = 'inline-block';
+  pauseBtn.innerHTML = '&#x23F8; Jeda';
+  trackEl.style.display = 'block';
+
+  const updateRevealCountdownUI = (sec) => {
+    badgeEl.textContent = `${sec}d`;
+    subEl.textContent = isLast
+      ? `Menampilkan Podium Juara Akhir otomatis dalam ${sec} detik...`
+      : `Otomatis lanjut ke soal berikutnya dalam ${sec} detik...`;
+  };
+
+  updateRevealCountdownUI(delaySec);
+  fillEl.style.transition = 'none';
+  fillEl.style.width = '100%';
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      fillEl.style.transition = `width ${delaySec}s linear`;
+      fillEl.style.width = '0%';
+    });
+  });
+
+  liveHostState.revealInterval = setInterval(() => {
+    if (liveHostState.isRevealPaused || liveHostState.status !== 'reveal') return;
+    liveHostState.revealRemaining--;
+    if (liveHostState.revealRemaining > 0) {
+      updateRevealCountdownUI(liveHostState.revealRemaining);
+    } else {
+      stopLiveHostRevealCountdown();
+      advanceLiveHostQuestion();
+    }
+  }, 1000);
+}
+
+function toggleLiveHostAutoPause() {
+  if (liveHostState.status !== 'reveal' || !liveHostState.revealInterval) return;
+  liveHostState.isRevealPaused = !liveHostState.isRevealPaused;
+  const pauseBtn = document.getElementById('btnLiveHostPauseAuto');
+  const subEl = document.getElementById('liveHostAutoAdvanceSub');
+  const fillEl = document.getElementById('liveHostNextProgressFill');
+  const isLast = liveHostState.currentIndex >= liveHostState.questions.length - 1;
+
+  if (liveHostState.isRevealPaused) {
+    pauseBtn.innerHTML = '&#x25B6; Lanjut Otomatis';
+    subEl.textContent = 'Hitung mundur dijeda sementara. Tekan "Lanjut Otomatis" atau "Soal Berikutnya".';
+    const pct = Math.max(0, Math.round((liveHostState.revealRemaining / liveHostState.autoAdvanceSec) * 100));
+    fillEl.style.transition = 'none';
+    fillEl.style.width = pct + '%';
+  } else {
+    pauseBtn.innerHTML = '&#x23F8; Jeda';
+    subEl.textContent = isLast
+      ? `Menampilkan Podium Juara Akhir otomatis dalam ${liveHostState.revealRemaining} detik...`
+      : `Otomatis lanjut ke soal berikutnya dalam ${liveHostState.revealRemaining} detik...`;
+    requestAnimationFrame(() => {
+      fillEl.style.transition = `width ${liveHostState.revealRemaining}s linear`;
+      fillEl.style.width = '0%';
+    });
+  }
+}
+
 async function revealLiveHostQuestion() {
   if (liveHostState.status !== 'question') return;
   clearInterval(liveHostState.timerInterval);
   liveHostState.status = 'reveal';
+  liveHostState.timeLeft = 0;
+  document.getElementById('liveHostTimer').textContent = '0';
   document.getElementById('liveHostTimerBox').classList.remove('warning');
   document.getElementById('btnLiveHostForceReveal').style.display = 'none';
 
@@ -5621,10 +5744,12 @@ async function revealLiveHostQuestion() {
   `).join('');
 
   const isLast = qIdx >= liveHostState.questions.length - 1;
-  document.getElementById('btnLiveHostNext').innerHTML = isLast
+  document.getElementById('liveHostNextLabel').innerHTML = isLast
     ? '&#x1F3C6; Lihat Podium Juara Akhir &rarr;'
     : 'Soal Berikutnya &rarr;';
   document.getElementById('liveHostRevealPanel').style.display = 'block';
+
+  startLiveHostRevealCountdown();
 }
 
 function getSortedLivePlayers(playersObj) {
@@ -5644,6 +5769,7 @@ function getSortedLivePlayers(playersObj) {
 }
 
 async function advanceLiveHostQuestion() {
+  stopLiveHostRevealCountdown();
   const nextIdx = liveHostState.currentIndex + 1;
   if (nextIdx < liveHostState.questions.length) {
     await launchLiveHostQuestion(nextIdx);
@@ -5654,6 +5780,7 @@ async function advanceLiveHostQuestion() {
 
 async function finishLiveHostPodium() {
   clearInterval(liveHostState.timerInterval);
+  stopLiveHostRevealCountdown();
   liveHostState.status = 'podium';
   const pin = liveHostState.pin;
   await rtdb.ref(`rooms/${pin}`).update({ status: 'podium' });
@@ -5759,7 +5886,7 @@ function exportLiveSessionCsv() {
     return `${idx + 1},"${tanggal}",${liveHostState.pin},${liveHostState.category},${safeNama},${p.score},"${p.correctCount} dari ${totalQ}",${Math.round(p.totalTimeSec * 10) / 10}`;
   }).join('\n');
 
-  const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['﻿' + header + rows], { type: 'text/csv;charset=utf-8;' });
   triggerDownload(blob, `hasil_kuis_rombongan_PIN_${liveHostState.pin}.csv`);
 }
 
