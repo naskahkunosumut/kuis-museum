@@ -4628,11 +4628,11 @@ async function updateAdminPin() {
 }
 
 function downloadCsvTemplate() {
-  const header = 'Kategori;Pertanyaan;Pilihan A;Pilihan B;Pilihan C;Pilihan D;Kunci Jawaban;Fakta Singkat\n';
+  const header = 'Kategori;Pertanyaan;Pilihan A;Pilihan B;Pilihan C;Pilihan D;Kunci Jawaban;Gambar;Fakta Singkat\n';
   const rows = [
-    'anak;Warna utama ukiran Gorga Batak adalah...;Merah, Putih, dan Hitam;Biru, Kuning, dan Hijau;Ungu, Pink, dan Cokelat;Abu-abu, Hitam, dan Biru;A;Gorga menggunakan tiga warna utama yakni merah, putih, dan hitam sebagai simbol kehidupan.',
-    'dewasa;Prasasti Lobu Tua di Barus berangka tahun...;1088 Masehi;1292 Masehi;1511 Masehi;1863 Masehi;A;Prasasti Lobu Tua mencatat aktivitas serikat dagang Tamil di pusat niaga kapur barus kuno.',
-    'mancanegara;Which ancient port in North Sumatra was famous for camphor trade?;Barus;Belawan;Sibolga;Tanjung Balai;A;Barus exported natural camphor across Arab, Indian, and Chinese trade routes since the 7th century.'
+    'anak;Warna utama ukiran Gorga Batak adalah...;Merah, Putih, dan Hitam;Biru, Kuning, dan Hijau;Ungu, Pink, dan Cokelat;Abu-abu, Hitam, dan Biru;A;;Gorga menggunakan tiga warna utama yakni merah, putih, dan hitam sebagai simbol kehidupan.',
+    'dewasa;Prasasti Lobu Tua di Barus berangka tahun...;1088 Masehi;1292 Masehi;1511 Masehi;1863 Masehi;A;;Prasasti Lobu Tua mencatat aktivitas serikat dagang Tamil di pusat niaga kapur barus kuno.',
+    'mancanegara;Which ancient port in North Sumatra was famous for camphor trade?;Barus;Belawan;Sibolga;Tanjung Balai;A;;Barus exported natural camphor across Arab, Indian, and Chinese trade routes since the 7th century.'
   ].join('\n');
 
   const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -4658,64 +4658,195 @@ function handleCsvUpload(event) {
     }
     await bulkAddQuestions(parsed);
     await refreshAdminStats();
-    showToast(`Berhasil mengimpor ${parsed.length} soal ke database!`);
+    const withFactCount = parsed.filter(q => (q.fakta || '').trim() !== '').length;
+    showToast(`Berhasil mengimpor ${parsed.length} soal (${withFactCount} soal memuat Fakta Singkat)!`);
     event.target.value = '';
   };
   reader.readAsText(file, 'UTF-8');
 }
 
-function parseCsvSmart(csvText) {
-  const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() !== '');
-  if (lines.length < 2) return [];
-
-  const delimiter = (lines[0].split(';').length > lines[0].split(',').length) ? ';' : ',';
-  const results = [];
-
-  for (let i = 1; i < lines.length; i++) {
-    const cols = splitCsvLine(lines[i], delimiter);
-    if (cols.length < 7) continue;
-
-    let kat = cols[0].trim().toLowerCase();
-    if (kat.includes('anak')) kat = 'anak';
-    else if (kat.includes('manca') || kat.includes('inter') || kat.includes('eng')) kat = 'mancanegara';
-    else kat = 'dewasa';
-
-    const col7 = cols[7] ? cols[7].trim() : '';
-    const col8 = cols[8] ? cols[8].trim() : '';
-    const isImageFile = /\.(jpg|jpeg|png|webp|gif)$/i.test(col7) || /^https?:\/\//i.test(col7) || /^data:image/i.test(col7);
-
-    results.push({
-      kategori: kat,
-      pertanyaan: cols[1].trim(),
-      a: cols[2].trim(),
-      b: cols[3].trim(),
-      c: cols[4].trim(),
-      d: cols[5].trim(),
-      kunci: (cols[6].trim() || 'A').toUpperCase(),
-      fakta: isImageFile ? col8 : col7,
-      gambar: isImageFile ? col7 : col8
-    });
+function detectCsvDelimiter(cleanText) {
+  let inQuotes = false;
+  let semiCount = 0;
+  let commaCount = 0;
+  let tabCount = 0;
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
+    if (ch === '"') {
+      if (inQuotes && cleanText[i + 1] === '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes) {
+      if (ch === ';') semiCount++;
+      else if (ch === ',') commaCount++;
+      else if (ch === '\t') tabCount++;
+      else if (ch === '\n' || ch === '\r') break;
+    }
   }
-  return results;
+  if (tabCount > semiCount && tabCount > commaCount) return '\t';
+  return semiCount >= commaCount ? ';' : ',';
 }
 
-function splitCsvLine(line, delimiter) {
-  const out = [];
+function parseCsvRows(cleanText, delimiter) {
+  const rows = [];
+  let row = [];
   let cur = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
     if (ch === '"') {
-      inQuotes = !inQuotes;
+      if (inQuotes && cleanText[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
     } else if (ch === delimiter && !inQuotes) {
-      out.push(cur);
+      row.push(cur);
       cur = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && cleanText[i + 1] === '\n') i++;
+      row.push(cur);
+      cur = '';
+      if (row.some(cell => cell.trim() !== '')) {
+        rows.push(row);
+      }
+      row = [];
     } else {
       cur += ch;
     }
   }
-  out.push(cur);
-  return out;
+  if (cur.length > 0 || row.length > 0) {
+    row.push(cur);
+    if (row.some(cell => cell.trim() !== '')) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function isImageValue(val) {
+  if (!val) return false;
+  return /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(val) || /^https?:\/\//i.test(val) || /^data:image/i.test(val);
+}
+
+function parseCsvSmart(csvText) {
+  const cleanText = csvText.replace(/^\uFEFF/, '');
+  if (!cleanText.trim()) return [];
+
+  const delimiter = detectCsvDelimiter(cleanText);
+  const rows = parseCsvRows(cleanText, delimiter);
+  if (rows.length === 0) return [];
+
+  const firstRow = rows[0].map(c => c.trim());
+  const hasHeader = firstRow.some(h => /pertanyaan|soal|question|pilihan|kunci|fakta|gambar|kategori/i.test(h));
+
+  let idxKat = 0;
+  let idxPertanyaan = 1;
+  let idxA = 2;
+  let idxB = 3;
+  let idxC = 4;
+  let idxD = 5;
+  let idxKunci = 6;
+  let idxGambar = -1;
+  let idxFakta = -1;
+
+  if (hasHeader) {
+    const findCol = (regex) => firstRow.findIndex(h => regex.test(h));
+    const foundKat = findCol(/kategori|category|tingkat|level/i);
+    const foundPertanyaan = findCol(/pertanyaan|soal|question/i);
+    const foundA = findCol(/^(pilihan\s*)?a$|^opsi\s*a$|^option\s*a$|^jawaban\s*a$/i);
+    const foundB = findCol(/^(pilihan\s*)?b$|^opsi\s*b$|^option\s*b$|^jawaban\s*b$/i);
+    const foundC = findCol(/^(pilihan\s*)?c$|^opsi\s*c$|^option\s*c$|^jawaban\s*c$/i);
+    const foundD = findCol(/^(pilihan\s*)?d$|^opsi\s*d$|^option\s*d$|^jawaban\s*d$/i);
+    const foundKunci = findCol(/kunci|answer|key/i);
+    const foundGambar = findCol(/gambar|image|foto|media|pic/i);
+    const foundFakta = findCol(/fakta|fact|penjelasan|keterangan|info/i);
+
+    if (foundKat !== -1) idxKat = foundKat;
+    if (foundPertanyaan !== -1) idxPertanyaan = foundPertanyaan;
+    if (foundA !== -1) idxA = foundA;
+    if (foundB !== -1) idxB = foundB;
+    if (foundC !== -1) idxC = foundC;
+    if (foundD !== -1) idxD = foundD;
+    if (foundKunci !== -1) idxKunci = foundKunci;
+    if (foundGambar !== -1) idxGambar = foundGambar;
+    if (foundFakta !== -1) idxFakta = foundFakta;
+  }
+
+  const startRow = hasHeader ? 1 : 0;
+  const results = [];
+
+  for (let i = startRow; i < rows.length; i++) {
+    const cols = rows[i];
+    if (cols.length < 7) continue;
+
+    const rawPertanyaan = (cols[idxPertanyaan] || '').trim();
+    if (!rawPertanyaan) continue;
+
+    let kat = (cols[idxKat] || '').trim().toLowerCase();
+    if (kat.includes('anak')) kat = 'anak';
+    else if (kat.includes('manca') || kat.includes('inter') || kat.includes('eng')) kat = 'mancanegara';
+    else kat = 'dewasa';
+
+    let fakta = '';
+    let gambar = '';
+
+    if (idxFakta !== -1) {
+      fakta = (cols[idxFakta] || '').trim();
+      if (idxGambar !== -1) {
+        gambar = (cols[idxGambar] || '').trim();
+      } else if (idxFakta !== 7 && cols[7] && isImageValue(cols[7].trim())) {
+        gambar = cols[7].trim();
+      }
+    } else if (idxGambar !== -1) {
+      gambar = (cols[idxGambar] || '').trim();
+      const fallbackFactIdx = idxGambar === 7 ? 8 : 7;
+      fakta = (cols[fallbackFactIdx] || '').trim();
+    } else {
+      // Fallback posisi kolom: mendukung Kolom I (index 8) maupun Kolom H (index 7)
+      const col7 = cols[7] ? cols[7].trim() : '';
+      const col8 = cols[8] ? cols[8].trim() : '';
+
+      if (cols.length >= 9) {
+        if (isImageValue(col8) && !isImageValue(col7)) {
+          gambar = col8;
+          fakta = col7;
+        } else if (col8 !== '') {
+          fakta = col8;
+          gambar = isImageValue(col7) ? col7 : '';
+        } else if (col7 !== '') {
+          if (isImageValue(col7)) {
+            gambar = col7;
+          } else {
+            fakta = col7;
+          }
+        }
+      } else {
+        if (isImageValue(col7)) {
+          gambar = col7;
+        } else {
+          fakta = col7;
+        }
+      }
+    }
+
+    results.push({
+      kategori: kat,
+      pertanyaan: rawPertanyaan,
+      a: (cols[idxA] || '').trim(),
+      b: (cols[idxB] || '').trim(),
+      c: (cols[idxC] || '').trim(),
+      d: (cols[idxD] || '').trim(),
+      kunci: ((cols[idxKunci] || 'A').trim() || 'A').toUpperCase(),
+      fakta,
+      gambar
+    });
+  }
+  return results;
 }
 
 function compressImageDataUrl(dataUrl, maxDim = 420, mimeType = 'image/png', quality = 0.9) {
